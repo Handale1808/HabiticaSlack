@@ -16,7 +16,7 @@ if (!NEXT_PUBLIC_SUPABASE_URL || !NEXT_PUBLIC_SUPABASE_ANON_KEY || !OPENROUTER_A
 
 const supabase = createClient(NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY);
 
-const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+const today = new Date().toISOString().slice(0, 10);
 
 interface AiAward {
   name: string;
@@ -31,8 +31,14 @@ interface ValidatedAward {
   conditionName: string;
 }
 
+interface UnawardedItem {
+  id: string;
+  text: string;
+  category: string | null;
+}
+
 interface ActivitySummary {
-  items: { text: string; category: string | null }[];
+  items: UnawardedItem[];
   categories: string[];
 }
 
@@ -40,125 +46,97 @@ function stripMarkdownFences(text: string): string {
   return text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
 }
 
-async function findActiveUserIds(): Promise<string[]> {
-  const { data: doneItemLists, error: doneErr } = await supabase
+async function findUsersWithUnawardedItems(): Promise<Map<string, string>> {
+  // Returns a map of app user_id -> auth user_id for users with unawarded DoneItems
+  const { data: unawardedItems, error } = await supabase
     .from("DoneItems")
     .select("list_id")
-    .gte("created_at", `${today}T00:00:00.000Z`)
-    .lt("created_at", `${today}T23:59:59.999Z`);
-
-  if (doneErr) {
-    console.error("Error querying DoneItems:", doneErr.message);
-    return [];
-  }
-
-  const listIds = [...new Set((doneItemLists || []).map((r) => r.list_id).filter((id): id is string => id != null))];
-
-  let userIdsFromDoneItems: string[] = [];
-  if (listIds.length > 0) {
-    const { data: lists, error: listsErr } = await supabase
-      .from("Lists")
-      .select("upload_id")
-      .in("id", listIds);
-
-    if (listsErr) {
-      console.error("Error querying Lists for upload_ids:", listsErr.message);
-    } else {
-      const uploadIds = [...new Set((lists || []).map((r) => r.upload_id))];
-      if (uploadIds.length > 0) {
-        const { data: uploads, error: uploadsErr } = await supabase
-          .from("Uploads")
-          .select("user_id")
-          .in("id", uploadIds);
-
-        if (uploadsErr) {
-          console.error("Error querying Uploads:", uploadsErr.message);
-        } else {
-          userIdsFromDoneItems = (uploads || []).map((r) => r.user_id);
-        }
-      }
-    }
-  }
-
-  const { data: completedLists, error: completedErr } = await supabase
-    .from("Lists")
-    .select("upload_id")
-    .eq("completed_at", today);
-
-  let userIdsFromLists: string[] = [];
-  if (completedErr) {
-    console.error("Error querying Lists completed today:", completedErr.message);
-  } else {
-    const uploadIds = [...new Set((completedLists || []).map((r) => r.upload_id))];
-    if (uploadIds.length > 0) {
-      const { data: uploads, error: uploadsErr } = await supabase
-        .from("Uploads")
-        .select("user_id")
-        .in("id", uploadIds);
-
-      if (uploadsErr) {
-        console.error("Error querying Uploads from completed lists:", uploadsErr.message);
-      } else {
-        userIdsFromLists = (uploads || []).map((r) => r.user_id);
-      }
-    }
-  }
-
-  return [...new Set([...userIdsFromDoneItems, ...userIdsFromLists])];
-}
-
-async function isAlreadyAwarded(userId: string): Promise<boolean> {
-  const { data, error } = await supabase
-    .from("StatLedger")
-    .select("id")
-    .eq("user_id", userId)
-    .like("reason", `daily-award:${today}:%`)
-    .limit(1);
+    .eq("awarded", false);
 
   if (error) {
-    console.error(`Error checking idempotency for user ${userId}:`, error.message);
-    return false;
+    console.error("Error querying unawarded DoneItems:", error.message);
+    return new Map();
   }
-  return data != null && data.length > 0;
+
+  const listIds = [...new Set((unawardedItems || []).map((r) => r.list_id).filter((id): id is string => id != null))];
+  if (listIds.length === 0) return new Map();
+
+  const { data: lists, error: listsErr } = await supabase
+    .from("Lists")
+    .select("upload_id")
+    .in("id", listIds);
+
+  if (listsErr) {
+    console.error("Error querying Lists:", listsErr.message);
+    return new Map();
+  }
+
+  const uploadIds = [...new Set((lists || []).map((r) => r.upload_id).filter((id): id is string => id != null))];
+  if (uploadIds.length === 0) return new Map();
+
+  const { data: uploads, error: uploadsErr } = await supabase
+    .from("Uploads")
+    .select("user_id")
+    .in("id", uploadIds);
+
+  if (uploadsErr) {
+    console.error("Error querying Uploads:", uploadsErr.message);
+    return new Map();
+  }
+
+  const appUserIds = [...new Set((uploads || []).map((r) => r.user_id).filter((id): id is string => id != null))];
+
+  const userMap = new Map<string, string>();
+  for (const appUserId of appUserIds) {
+    const { data, error: authErr } = await supabase.rpc("get_auth_user_id", { app_user_id: appUserId });
+    if (authErr || !data) {
+      console.error(`Could not resolve auth user_id for app user ${appUserId}:`, authErr?.message);
+      continue;
+    }
+    userMap.set(appUserId, data);
+  }
+
+  return userMap;
 }
 
-async function fetchUserActivity(userId: string): Promise<ActivitySummary> {
-  const { data: uploads } = await supabase.from("Uploads").select("id").eq("user_id", userId);
+async function fetchUnawardedActivity(appUserId: string): Promise<ActivitySummary & { itemIds: string[] }> {
+  const { data: uploads } = await supabase.from("Uploads").select("id").eq("user_id", appUserId);
 
   const uploadIds = (uploads || []).map((u) => u.id);
-  if (uploadIds.length === 0) return { items: [], categories: [] };
+  if (uploadIds.length === 0) return { items: [], categories: [], itemIds: [] };
 
-  const { data: lists } = await supabase
-    .from("Lists")
-    .select("id")
-    .in("upload_id", uploadIds);
+  const { data: lists } = await supabase.from("Lists").select("id").in("upload_id", uploadIds);
 
-  const todayListIds = (lists || []).map((l) => l.id);
-  if (todayListIds.length === 0) return { items: [], categories: [] };
+  const listIds = (lists || []).map((l) => l.id);
+  if (listIds.length === 0) return { items: [], categories: [], itemIds: [] };
 
-  const { data: doneItems, error: itemsErr } = await supabase
+  const { data: doneItems, error } = await supabase
     .from("DoneItems")
-    .select("text, category, created_at")
-    .in("list_id", todayListIds)
-    .gte("created_at", `${today}T00:00:00.000Z`)
-    .lt("created_at", `${today}T23:59:59.999Z`);
+    .select("id, text, category")
+    .in("list_id", listIds)
+    .eq("awarded", false);
 
-  if (itemsErr) {
-    console.error(`Error fetching DoneItems for user ${userId}:`, itemsErr.message);
-    return { items: [], categories: [] };
+  if (error) {
+    console.error(`Error fetching unawarded DoneItems for user ${appUserId}:`, error.message);
+    return { items: [], categories: [], itemIds: [] };
   }
 
-  const items = (doneItems || []).map((i) => ({ text: i.text, category: i.category ?? null }));
+  const items: UnawardedItem[] = (doneItems || []).map((i) => ({
+    id: i.id,
+    text: i.text,
+    category: i.category ?? null,
+  }));
   const categories = [...new Set(items.map((i) => i.category).filter((c): c is string => c != null))];
+  const itemIds = items.map((i) => i.id);
 
-  return { items, categories };
+  return { items, categories, itemIds };
 }
 
 async function callOpenRouter(
   activitySummary: ActivitySummary,
   conditionsForPrompt: { name: string; description: string }[]
 ): Promise<string> {
-  const systemMessage = `You are evaluating a user's daily task activity against a list of win conditions.
+  const systemMessage = `You are evaluating a user's task activity against a list of win conditions.
 Return ONLY a valid JSON array of the conditions that were met. Each element must have exactly two fields:
 - "name": the exact condition name from the provided list (do not invent new names)
 - "amount": a single integer representing how many points to award, appropriate to the level of activity
@@ -166,7 +144,7 @@ Return ONLY a valid JSON array of the conditions that were met. Each element mus
 Return no preamble, no markdown fences, no explanation — only the raw JSON array.
 If no conditions were met, return an empty array: []`;
 
-  const userMessage = `User activity for today (${today}):
+  const userMessage = `User activity:
 Total tasks completed: ${activitySummary.items.length}
 Categories used: ${activitySummary.categories.length > 0 ? activitySummary.categories.join(", ") : "none recorded"}
 Tasks:
@@ -202,25 +180,18 @@ Return only the conditions that were met as a JSON array with "name" and "amount
   return data.choices[0].message.content;
 }
 
-async function resolveAuthUserId(appUserId: string): Promise<string | null> {
-  const { data, error } = await supabase.rpc("get_auth_user_id", { app_user_id: appUserId });
-
+async function markItemsAwarded(itemIds: string[]): Promise<void> {
+  const { error } = await supabase.from("DoneItems").update({ awarded: true }).in("id", itemIds);
   if (error) {
-    console.error(`Could not resolve auth user_id for app user ${appUserId}:`, error.message);
-    return null;
+    console.error(`Failed to mark items as awarded:`, error.message);
   }
-  if (!data) {
-    console.error(`No Users row found for app user ${appUserId}.`);
-    return null;
-  }
-  return data;
 }
 
-async function processUser(userId: string) {
-  const activity = await fetchUserActivity(userId);
+async function processUser(appUserId: string, authUserId: string) {
+  const activity = await fetchUnawardedActivity(appUserId);
 
   if (activity.items.length === 0) {
-    console.log(`User ${userId}: no items found for today, skipping.`);
+    console.log(`User ${appUserId}: no unawarded items, skipping.`);
     return null;
   }
 
@@ -233,7 +204,7 @@ async function processUser(userId: string) {
   try {
     rawContent = await callOpenRouter(activity, conditionsForPrompt);
   } catch (err) {
-    console.error(`User ${userId}: OpenRouter call failed — ${(err as Error).message}`);
+    console.error(`User ${appUserId}: OpenRouter call failed — ${(err as Error).message}`);
     return null;
   }
 
@@ -243,7 +214,7 @@ async function processUser(userId: string) {
     aiAwards = JSON.parse(cleaned);
     if (!Array.isArray(aiAwards)) throw new Error("Response is not an array");
   } catch (err) {
-    console.error(`User ${userId}: Failed to parse AI response — ${(err as Error).message}`);
+    console.error(`User ${appUserId}: Failed to parse AI response — ${(err as Error).message}`);
     console.error("Raw content was:", rawContent!);
     return null;
   }
@@ -252,7 +223,7 @@ async function processUser(userId: string) {
   for (const award of aiAwards) {
     const condition = WIN_CONDITIONS.find((c) => c.name === award.name);
     if (!condition) {
-      console.warn(`User ${userId}: AI returned unknown condition "${award.name}" — discarding.`);
+      console.warn(`User ${appUserId}: AI returned unknown condition "${award.name}" — discarding.`);
       continue;
     }
     const clampedAmount = Math.max(
@@ -260,30 +231,27 @@ async function processUser(userId: string) {
       Math.min(condition.max_amount, Math.round(award.amount))
     );
     validatedAwards.push({
-      user_id: userId,
+      user_id: authUserId,
       stat_type: condition.stat_type,
       amount: clampedAmount,
-      reason: `daily-award:${today}:${condition.name}`,
+      reason: `award:${today}:${condition.name}`,
       conditionName: condition.name,
     });
   }
 
+  // Mark items awarded before writing stats so a crash mid-write doesn't re-award on next run
+  await markItemsAwarded(activity.itemIds);
+
   if (validatedAwards.length === 0) {
-    console.log(`User ${userId}: no conditions met today.`);
+    console.log(`User ${appUserId}: no conditions met.`);
     return { awarded: [] as ValidatedAward[] };
   }
 
-  const authUserId = await resolveAuthUserId(userId);
-  if (!authUserId) return null;
-
-  const ledgerRows = validatedAwards.map(({ conditionName: _drop, ...row }) => ({
-    ...row,
-    user_id: authUserId,
-  }));
+  const ledgerRows = validatedAwards.map(({ conditionName: _drop, ...row }) => row);
   const { error: insertErr } = await supabase.from("StatLedger").insert(ledgerRows);
 
   if (insertErr) {
-    console.error(`User ${userId}: StatLedger insert failed — ${insertErr.message}`);
+    console.error(`User ${appUserId}: StatLedger insert failed — ${insertErr.message}`);
     return null;
   }
 
@@ -294,7 +262,7 @@ async function processUser(userId: string) {
     .maybeSingle();
 
   if (statsErr) {
-    console.error(`User ${userId}: Failed to read UserStats — ${statsErr.message}`);
+    console.error(`User ${appUserId}: Failed to read UserStats — ${statsErr.message}`);
     return { awarded: validatedAwards };
   }
 
@@ -312,7 +280,7 @@ async function processUser(userId: string) {
       magic: totals.magic,
     });
     if (insertStatsErr) {
-      console.error(`User ${userId}: Failed to insert UserStats — ${insertStatsErr.message}`);
+      console.error(`User ${appUserId}: Failed to insert UserStats — ${insertStatsErr.message}`);
     }
   } else {
     const updates: Record<string, number> = {};
@@ -326,8 +294,17 @@ async function processUser(userId: string) {
         .update(updates)
         .eq("user_id", authUserId);
       if (updateErr) {
-        console.error(`User ${userId}: Failed to update UserStats — ${updateErr.message}`);
+        console.error(`User ${appUserId}: Failed to update UserStats — ${updateErr.message}`);
       }
+    }
+  }
+
+  if (totals.wonder) {
+    const { error: levelUpErr } = await supabase.rpc("check_and_level_up", {
+      p_user_id: authUserId,
+    });
+    if (levelUpErr) {
+      console.error(`User ${appUserId}: check_and_level_up failed — ${levelUpErr.message}`);
     }
   }
 
@@ -335,37 +312,23 @@ async function processUser(userId: string) {
 }
 
 async function main() {
-  console.log(`\n=== Daily Points Award — ${today} ===\n`);
+  console.log(`\n=== Points Award — ${today} ===\n`);
 
-  const activeUserIds = await findActiveUserIds();
-  if (activeUserIds.length === 0) {
-    console.log("No active users found for today. Exiting.");
+  const userMap = await findUsersWithUnawardedItems();
+  if (userMap.size === 0) {
+    console.log("No users with unawarded items. Exiting.");
     return;
   }
 
-  console.log(`Found ${activeUserIds.length} active user(s) for today.\n`);
+  console.log(`Found ${userMap.size} user(s) with unawarded items.\n`);
 
   let totalProcessed = 0;
-  let totalSkipped = 0;
   let totalAwards = 0;
 
-  for (const userId of activeUserIds) {
-    const authUserId = await resolveAuthUserId(userId);
-    if (!authUserId) {
-      console.log(`User ${userId}: could not resolve auth user_id — skipping.`);
-      continue;
-    }
-
-    const alreadyDone = await isAlreadyAwarded(authUserId);
-    if (alreadyDone) {
-      console.log(`User ${userId}: already awarded today — skipping.`);
-      totalSkipped++;
-      continue;
-    }
-
-    const result = await processUser(userId);
+  for (const [appUserId, authUserId] of userMap) {
+    const result = await processUser(appUserId, authUserId);
     if (!result) {
-      console.log(`User ${userId}: processing failed — see errors above.`);
+      console.log(`User ${appUserId}: processing failed — see errors above.`);
       continue;
     }
 
@@ -374,32 +337,20 @@ async function main() {
 
     if (result.awarded.length === 0) continue;
 
-    const wonderTotal = result.awarded
-      .filter((a) => a.stat_type === "wonder")
-      .reduce((sum, a) => sum + a.amount, 0);
-    const magicTotal = result.awarded
-      .filter((a) => a.stat_type === "magic")
-      .reduce((sum, a) => sum + a.amount, 0);
-    const acornsTotal = result.awarded
-      .filter((a) => a.stat_type === "acorns")
-      .reduce((sum, a) => sum + a.amount, 0);
+    const wonderTotal = result.awarded.filter((a) => a.stat_type === "wonder").reduce((sum, a) => sum + a.amount, 0);
+    const magicTotal = result.awarded.filter((a) => a.stat_type === "magic").reduce((sum, a) => sum + a.amount, 0);
+    const acornsTotal = result.awarded.filter((a) => a.stat_type === "acorns").reduce((sum, a) => sum + a.amount, 0);
 
     const parts: string[] = [];
     if (wonderTotal) parts.push(`wonder +${wonderTotal}`);
     if (magicTotal) parts.push(`magic +${magicTotal}`);
     if (acornsTotal) parts.push(`acorns +${acornsTotal}`);
 
-    const conditionNames = result.awarded
-      .map((a) => a.conditionName || a.reason.split(":")[2])
-      .join(", ");
-    console.log(
-      `User ${userId}: awarded ${result.awarded.length} condition(s) [${conditionNames}] — ${parts.join(", ")}`
-    );
+    const conditionNames = result.awarded.map((a) => a.conditionName).join(", ");
+    console.log(`User ${appUserId}: awarded ${result.awarded.length} condition(s) [${conditionNames}] — ${parts.join(", ")}`);
   }
 
-  console.log(
-    `\n=== Summary: ${totalProcessed} processed, ${totalSkipped} skipped, ${totalAwards} total awards written ===`
-  );
+  console.log(`\n=== Summary: ${totalProcessed} processed, ${totalAwards} total awards written ===`);
 }
 
 main().catch((err) => {
