@@ -52,7 +52,7 @@ async function findActiveUserIds(): Promise<string[]> {
     return [];
   }
 
-  const listIds = [...new Set((doneItemLists || []).map((r) => r.list_id))];
+  const listIds = [...new Set((doneItemLists || []).map((r) => r.list_id).filter((id): id is string => id != null))];
 
   let userIdsFromDoneItems: string[] = [];
   if (listIds.length > 0) {
