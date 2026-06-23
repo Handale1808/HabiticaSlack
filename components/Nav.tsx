@@ -21,6 +21,7 @@ export function Nav() {
       ? [{ href: "/profile", label: "profile" }]
       : [
           { href: "/upload", label: "upload" },
+          { href: "/todos", label: "todos" },
           { href: "/lists", label: "lists" },
           { href: "/store", label: "store" },
           { href: "/profile", label: "profile" },
