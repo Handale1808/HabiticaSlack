@@ -22,7 +22,7 @@ export function Nav() {
       : [
           { href: "/upload", label: "upload" },
           { href: "/todos", label: "todos" },
-          { href: "/lists", label: "lists" },
+          { href: "/lists", label: "done" },
           { href: "/store", label: "store" },
           { href: "/profile", label: "profile" },
         ];
