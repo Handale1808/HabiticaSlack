@@ -2,9 +2,10 @@
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
+import { useUser } from "@/context/UserContext";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { FieldLabel } from "@/components/ui/FieldLabel";
@@ -13,6 +14,7 @@ type Mode = "signin" | "signup";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { currentUser, isRehydrating } = useUser();
   const [mode, setMode] = useState<Mode>("signin");
 
   const [email, setEmail] = useState("");
@@ -21,6 +23,12 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [emailSent, setEmailSent] = useState(false);
+
+  useEffect(() => {
+    if (!isRehydrating && currentUser) {
+      router.push("/upload");
+    }
+  }, [currentUser, isRehydrating, router]);
 
   const handleSignIn = async () => {
     setError(null);
@@ -31,14 +39,13 @@ export default function LoginPage() {
       password,
     });
 
-    setIsLoading(false);
-
     if (signInError) {
+      setIsLoading(false);
       setError(signInError.message.toLowerCase());
       return;
     }
 
-    router.push("/upload");
+    // Stay in loading state — useEffect navigates once currentUser is set
   };
 
   const handleSignUp = async () => {

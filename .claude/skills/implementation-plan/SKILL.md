@@ -36,6 +36,10 @@ List every file or code block you have analysed with a brief note on its role (e
 
 Identify any files that seem referenced but are missing. Ask for them before continuing.
 
+Identify every external library, framework, API, or service referenced in the 
+provided files or described by the user (e.g. a UI library, a backend service, 
+an auth provider). List them explicitly.
+
 ---
 
 ## Step 2: Clarification Phase
@@ -75,6 +79,24 @@ These are non-negotiable questions. Always ask them, even if you think you know 
 Once questions are answered, confirm your understanding back to the user in plain language before proceeding. Do not start the plan until they confirm.
 
 ---
+
+## Step 2.5: Documentation Verification
+
+Before writing the plan, look up official documentation for every library, 
+framework, or service identified in Step 1 that this change will touch.
+
+For each one:
+- Search for and read the current official docs — do not rely on prior 
+  knowledge or training data, since APIs, props, and best practices may 
+  have changed
+- Confirm the correct current API, component, or pattern to use
+- Note any deprecations, breaking changes, or version-specific behaviour 
+  that affects the plan
+- If documentation cannot be found or is ambiguous, say so explicitly and 
+  ask the user rather than guessing
+
+Do not proceed to Step 3 until this verification is complete for every 
+relevant technology.
 
 ## Step 3: Write the Plan
 
