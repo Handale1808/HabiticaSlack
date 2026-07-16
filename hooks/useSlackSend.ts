@@ -283,16 +283,11 @@ ${JSON.stringify(workingItems.map((i) => ({ id: i.id, text: i.text })))}`;
     ];
 
     for (const [category, categoryItems] of Object.entries(grouped)) {
+      const lines = categoryItems.map((item) => `- ${item.slack_text}`).join("\n");
       devBlocks.push({
         type: "section",
-        text: { type: "mrkdwn", text: `*${category}*` },
+        text: { type: "mrkdwn", text: `*${category}*\n${lines}` },
       });
-      for (const item of categoryItems) {
-        devBlocks.push({
-          type: "section",
-          text: { type: "mrkdwn", text: `- ${item.slack_text}` },
-        });
-      }
     }
 
     try {
@@ -303,7 +298,8 @@ ${JSON.stringify(workingItems.map((i) => ({ id: i.id, text: i.text })))}`;
       });
 
       if (!dailyResponse.ok) {
-        throw new Error(`Slack daily error: ${dailyResponse.status}`);
+        const errBody = await dailyResponse.json().catch(() => ({ error: dailyResponse.status }));
+        throw new Error(`Slack daily error: ${errBody.error ?? dailyResponse.status}`);
       }
 
       const devResponse = await fetch("/api/slack", {
@@ -313,7 +309,8 @@ ${JSON.stringify(workingItems.map((i) => ({ id: i.id, text: i.text })))}`;
       });
 
       if (!devResponse.ok) {
-        throw new Error(`Slack dev error: ${devResponse.status}`);
+        const errBody = await devResponse.json().catch(() => ({ error: devResponse.status }));
+        throw new Error(`Slack dev error: ${errBody.error ?? devResponse.status}`);
       }
 
       const { error: supabaseError } = await supabase

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import { fileToBase64, stripMarkdownFences } from "@/lib/uploadUtils";
+import { stripMarkdownFences } from "@/lib/uploadUtils";
 import { format } from "date-fns";
 
 type UploadStatus = "idle" | "loading" | "success" | "error";
@@ -46,7 +46,27 @@ export function useUpload(): UseUploadReturn {
     setErrorMessage(null);
 
     try {
-      const { base64, mimeType } = await fileToBase64(file);
+      // Upload image first so we can pass a real URL to the AI (Bedrock drops base64 data URIs)
+      const storagePath = `${userId}/${Date.now()}-${file.name}`;
+
+      const { error: storageError } = await supabase.storage
+        .from("uploads")
+        .upload(storagePath, file, { contentType: file.type });
+
+      if (storageError) {
+        throw new Error(`Storage error: ${storageError.message}`);
+      }
+
+      const { data: signedUrlData, error: signedUrlError } =
+        await supabase.storage
+          .from("uploads")
+          .createSignedUrl(storagePath, 60 * 60 * 24 * 365);
+
+      if (signedUrlError) {
+        throw new Error(`Signed URL error: ${signedUrlError.message}`);
+      }
+
+      const imageUrl = signedUrlData.signedUrl;
 
       const { data: trainingData } = await supabase
         .from("Lists")
@@ -92,6 +112,7 @@ export function useUpload(): UseUploadReturn {
           },
           body: JSON.stringify({
             model: "anthropic/claude-haiku-4-5",
+            provider: { order: ["Anthropic"], allow_fallbacks: false },
             messages: [
               ...exampleMessages,
               {
@@ -99,13 +120,11 @@ export function useUpload(): UseUploadReturn {
                 content: [
                   {
                     type: "text",
-                    text: 'You are analysing a handwritten done list.\nReturn JSON.\n{\n  "tasks": [\n    {\n      "text": "Updated payment form"\n    }\n  ]\n}\nOnly return valid JSON.',
+                    text: 'You are analysing a handwritten done list. Transcribe every item you can make out, even if the handwriting is messy — do your best to guess unclear words rather than skipping them. Return only valid JSON:\n{\n  "tasks": [\n    {\n      "text": "Updated payment form"\n    }\n  ]\n}',
                   },
                   {
                     type: "image_url",
-                    image_url: {
-                      url: `data:${mimeType};base64,${base64}`,
-                    },
+                    image_url: { url: imageUrl },
                   },
                 ],
               },
@@ -123,30 +142,11 @@ export function useUpload(): UseUploadReturn {
 
       const rawAiResponse = await openRouterResponse.json();
 
-      const storagePath = `${userId}/${Date.now()}-${file.name}`;
-
-      const { error: storageError } = await supabase.storage
-        .from("uploads")
-        .upload(storagePath, file, { contentType: file.type });
-
-      if (storageError) {
-        throw new Error(`Storage error: ${storageError.message}`);
-      }
-
-      const { data: signedUrlData, error: signedUrlError } =
-        await supabase.storage
-          .from("uploads")
-          .createSignedUrl(storagePath, 60 * 60 * 24 * 365);
-
-      if (signedUrlError) {
-        throw new Error(`Signed URL error: ${signedUrlError.message}`);
-      }
-
       const { data: uploadData, error: dbError } = await supabase
         .from("Uploads")
         .insert({
           user_id: userId,
-          image_url: signedUrlData.signedUrl,
+          image_url: imageUrl,
           ai_response: rawAiResponse,
         })
         .select("id")
