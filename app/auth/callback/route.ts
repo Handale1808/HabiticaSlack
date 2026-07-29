@@ -8,8 +8,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/login', request.url))
   }
 
-  const response = NextResponse.next()
-  const supabase = createSupabaseMiddlewareClient(request, response)
+  const { supabase, response } = createSupabaseMiddlewareClient(request)
 
   const { data, error } = await supabase.auth.exchangeCodeForSession(code)
 

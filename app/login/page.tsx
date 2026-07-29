@@ -39,13 +39,14 @@ export default function LoginPage() {
       password,
     });
 
+    setIsLoading(false);
+
     if (signInError) {
-      setIsLoading(false);
       setError(signInError.message.toLowerCase());
       return;
     }
 
-    // Stay in loading state — useEffect navigates once currentUser is set
+    router.push("/upload");
   };
 
   const handleSignUp = async () => {
