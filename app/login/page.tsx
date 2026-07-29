@@ -34,19 +34,23 @@ export default function LoginPage() {
     setError(null);
     setIsLoading(true);
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-    setIsLoading(false);
+      if (signInError) {
+        setError(signInError.message.toLowerCase());
+        return;
+      }
 
-    if (signInError) {
-      setError(signInError.message.toLowerCase());
-      return;
+      router.push("/upload");
+    } catch {
+      setError("something went wrong signing in. please try again.");
+    } finally {
+      setIsLoading(false);
     }
-
-    router.push("/upload");
   };
 
   const handleSignUp = async () => {
@@ -59,24 +63,28 @@ export default function LoginPage() {
 
     setIsLoading(true);
 
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+      });
 
-    setIsLoading(false);
+      if (signUpError) {
+        setError(signUpError.message.toLowerCase());
+        return;
+      }
 
-    if (signUpError) {
-      setError(signUpError.message.toLowerCase());
-      return;
+      if (!data.session) {
+        setEmailSent(true);
+        return;
+      }
+
+      router.push("/profile");
+    } catch {
+      setError("something went wrong signing up. please try again.");
+    } finally {
+      setIsLoading(false);
     }
-
-    if (!data.session) {
-      setEmailSent(true);
-      return;
-    }
-
-    router.push("/profile");
   };
 
   const switchMode = (next: Mode) => {
