@@ -1,6 +1,6 @@
 // hooks/useDoneItems.ts
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabaseClient";
 
 interface DoneItem {
@@ -20,6 +20,7 @@ interface UseDoneItemsReturn {
   handleTagChange: (id: string, tagId: string | null) => Promise<void>;
   markAsSent: (id: string, habiticaId: string) => void;
   removeItem: (id: string) => Promise<void>;
+  appendItems: (newItems: DoneItem[]) => void;
   updateStatus: UpdateStatus;
   updateError: string | null;
 }
@@ -28,10 +29,14 @@ export function useDoneItems(initialItems: DoneItem[]): UseDoneItemsReturn {
   const [items, setItems] = useState<DoneItem[]>(initialItems);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>("idle");
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const savedTextById = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (initialItems.length > 0) {
       setItems(initialItems);
+      for (const item of initialItems) {
+        savedTextById.current.set(item.id, item.text);
+      }
     }
   }, [initialItems]);
 
@@ -43,9 +48,9 @@ export function useDoneItems(initialItems: DoneItem[]): UseDoneItemsReturn {
 
   const handleBlur = async (id: string) => {
     const current = items.find((item) => item.id === id);
-    const original = initialItems.find((item) => item.id === id);
+    const savedText = savedTextById.current.get(id);
 
-    if (!current || !original || current.text === original.text) return;
+    if (!current || savedText === undefined || current.text === savedText) return;
 
     setUpdateStatus("saving");
     setUpdateError(null);
@@ -61,6 +66,7 @@ export function useDoneItems(initialItems: DoneItem[]): UseDoneItemsReturn {
       return;
     }
 
+    savedTextById.current.set(id, current.text);
     setUpdateStatus("idle");
   };
 
@@ -110,6 +116,17 @@ export function useDoneItems(initialItems: DoneItem[]): UseDoneItemsReturn {
     );
   };
 
+  const appendItems = (newItems: DoneItem[]) => {
+    for (const item of newItems) {
+      savedTextById.current.set(item.id, item.text);
+    }
+    setItems((prev) => {
+      const existingIds = new Set(prev.map((item) => item.id));
+      const unseenItems = newItems.filter((item) => !existingIds.has(item.id));
+      return [...prev, ...unseenItems];
+    });
+  };
+
   return {
     items,
     handleTextChange,
@@ -117,6 +134,7 @@ export function useDoneItems(initialItems: DoneItem[]): UseDoneItemsReturn {
     handleTagChange,
     markAsSent,
     removeItem,
+    appendItems,
     updateStatus,
     updateError,
   };

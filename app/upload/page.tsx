@@ -18,6 +18,7 @@ import { useSlackSend } from "@/hooks/useSlackSend";
 import { SendAllButton } from "@/components/SendAllButton";
 import { SlackSendBlock } from "@/components/SlackSendBlock";
 import { UploadForm } from "@/components/UploadForm";
+import { AppendUploadButton } from "@/components/AppendUploadButton";
 import { Toggle } from "@/components/ui/Toggle";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
@@ -59,6 +60,7 @@ export default function UploadPage() {
     handleBlur,
     handleTagChange: handleDoneTagChange,
     markAsSent,
+    appendItems,
     updateStatus,
     updateError,
   } = useDoneItems(doneItems);
@@ -146,6 +148,17 @@ export default function UploadPage() {
     } else {
       resetTodo();
       setCompletedTodoIds(new Set());
+    }
+  };
+
+  const handleItemsAppended = (newItems: typeof doneItemsState) => {
+    appendItems(newItems);
+    if (
+      enrichmentStatus === "preview" ||
+      enrichmentStatus === "error" ||
+      enrichmentStatus === "success"
+    ) {
+      cancelPreview();
     }
   };
 
@@ -277,10 +290,6 @@ export default function UploadPage() {
               )}
             </Card>
 
-            <Button variant="secondary" onClick={handleReset}>
-              upload another list
-            </Button>
-
             <SendAllButton items={doneItemsState} sendItem={sendItem} />
 
             {(currentUser.slack_list_webhook || currentUser.slack_summary_webhook) && (
@@ -307,6 +316,20 @@ export default function UploadPage() {
                 onCancel={cancelPreview}
                 sendError={enrichmentError}
                 disabled={!listId}
+              />
+            )}
+
+            {listId && (
+              <AppendUploadButton
+                listId={listId}
+                userId={currentUser.id}
+                tags={tags}
+                createTag={createTag}
+                tagsLoading={tagsLoading}
+                createLoading={createLoading}
+                onAppended={handleItemsAppended}
+                disabled={enrichmentStatus === "loading" || enrichmentStatus === "sending"}
+                label="add another list"
               />
             )}
           </motion.div>
