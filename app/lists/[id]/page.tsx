@@ -91,6 +91,7 @@ export default function ListDetailPage({
     handleTagChange,
     markAsSent,
     removeItem,
+    appendItems,
     updateStatus,
     updateError,
   } = useDoneItems(initialItems);
@@ -137,7 +138,7 @@ export default function ListDetailPage({
   } = useSlackSend(id, items);
 
   const onAppended = (newItems: DoneItem[]) => {
-    setInitialItems((prev) => [...prev, ...newItems]);
+    appendItems(newItems);
   };
 
   const handleDeleteList = async () => {

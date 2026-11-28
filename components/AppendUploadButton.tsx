@@ -27,6 +27,7 @@ interface AppendUploadButtonProps {
   createLoading: boolean;
   onAppended: (newItems: DoneItem[]) => void;
   disabled?: boolean;
+  label?: string;
 }
 
 export function AppendUploadButton({
@@ -38,6 +39,7 @@ export function AppendUploadButton({
   createLoading,
   onAppended,
   disabled = false,
+  label = "add from photo",
 }: AppendUploadButtonProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { appendUpload, status, errorMessage } = useAppendUpload();
@@ -62,7 +64,7 @@ export function AppendUploadButton({
         disabled={disabled}
         className="self-start"
       >
-        {isExpanded ? "cancel" : "add from photo"}
+        {isExpanded ? "cancel" : label}
       </Button>
 
       {isExpanded && (

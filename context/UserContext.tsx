@@ -95,7 +95,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     init();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
+      (event, session) => {
         if (!mounted) return;
 
         if (event === "SIGNED_OUT" || !session) {
@@ -105,8 +105,15 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         }
 
         setAuthUser(session.user);
-        const profile = await fetchProfileRow(session.user.id);
-        if (mounted) setCurrentUserState(profile);
+
+        // Supabase holds an auth lock while this callback runs. Calling another
+        // Supabase method here (and awaiting it) deadlocks signInWithPassword,
+        // so the profile fetch is deferred until after the callback returns.
+        const authUid = session.user.id;
+        setTimeout(async () => {
+          const profile = await fetchProfileRow(authUid);
+          if (mounted) setCurrentUserState(profile);
+        }, 0);
       },
     );
 
